@@ -314,6 +314,11 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             }
 
             Command::ViewUpdates => {
+                // The waiting flyout process opens it at once; a new process only when
+                // that one is not running.
+                if flyout_action("show-updates").await {
+                    continue;
+                }
                 if let Err(e) = spawn_gtk(&["updates"]) {
                     tracing::warn!("could not open updates window: {e:#}");
                 }
@@ -532,6 +537,26 @@ async fn activate_flyout() -> bool {
         Some("org.freedesktop.Application"),
         "Activate",
         &(platform_data,),
+    )
+    .await
+    .is_ok()
+}
+
+/// Run an action of the waiting flyout process (a GApplication action). False when no
+/// flyout process is running.
+async fn flyout_action(name: &str) -> bool {
+    let Ok(conn) = zbus::Connection::session().await else {
+        return false;
+    };
+    let params: Vec<zbus::zvariant::Value> = Vec::new();
+    let platform_data: std::collections::HashMap<&str, zbus::zvariant::Value> =
+        std::collections::HashMap::new();
+    conn.call_method(
+        Some("org.nixos.UpdateNotifier.Flyout"),
+        "/org/nixos/UpdateNotifier/Flyout",
+        Some("org.freedesktop.Application"),
+        "ActivateAction",
+        &(name, params, platform_data),
     )
     .await
     .is_ok()

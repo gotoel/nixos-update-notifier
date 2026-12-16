@@ -46,7 +46,12 @@ pub fn run_updates_window() -> Result<()> {
     Ok(())
 }
 
-fn build_updates_window(app: &Application) {
+/// Build and show the updates window. Also used by the resident tray flyout, which opens
+/// it in its own process so it shows without starting a program.
+pub(crate) fn build_updates_window(app: &Application) -> ApplicationWindow {
+    // False once the window is gone: its polls stop, which matters in the resident flyout
+    // process, which keeps running after the window closes.
+    let alive = Rc::new(std::cell::Cell::new(true));
     // Connect to the daemon; `None` means it isn't running (handled gracefully below).
     let client: Option<Rc<Client>> = Client::connect().ok().map(Rc::new);
 
@@ -477,7 +482,11 @@ fn build_updates_window(app: &Application) {
     // Keep the window in sync with daemon state via a light poll.
     {
         let refresh = refresh.clone();
+        let alive = alive.clone();
         glib::timeout_add_local(Duration::from_secs(3), move || {
+            if !alive.get() {
+                return glib::ControlFlow::Break;
+            }
             refresh();
             glib::ControlFlow::Continue
         });
@@ -489,7 +498,11 @@ fn build_updates_window(app: &Application) {
         let refresh = refresh.clone();
         let last: RefCell<Option<String>> = RefCell::new(None);
         let again = std::cell::Cell::new(false);
+        let alive = alive.clone();
         glib::timeout_add_local(Duration::from_millis(500), move || {
+            if !alive.get() {
+                return glib::ControlFlow::Break;
+            }
             // An unreachable daemon is not checking: the indicator must not outlive it.
             let status = client
                 .as_ref()
@@ -602,7 +615,9 @@ fn build_updates_window(app: &Application) {
         .child(&scroller)
         .build();
     window.set_titlebar(Some(&fluent::titlebar("NixOS updates")));
+    window.connect_destroy(move |_| alive.set(false));
     window.present();
+    window
 }
 
 /// Render an epoch timestamp as a coarse "how long ago", e.g. "3 hours ago".
