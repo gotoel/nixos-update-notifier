@@ -1,0 +1,123 @@
+name: Sync upstream
+
+# Keeps this fork on top of stuckj/nixos-update-notifier without anyone running git.
+#
+# Every day: fetch upstream main. If it has new commits, merge them, build the package,
+# and push the merge to main. Nothing is pushed if the merge clashes or the build fails;
+# an issue says what happened instead, and the next successful sync closes it.
+#
+# Merging (not rebasing) keeps main's history intact, so a flake.lock that pins an older
+# commit of this fork can always still fetch it.
+#
+# Upstream's own workflow files change now and then (Dependabot bumps actions). The default
+# token may not push a commit that touches .github/workflows/, so for those syncs add a
+# repository secret SYNC_TOKEN: a fine-grained token for this repo only, with
+# Contents: read and write and Workflows: read and write. Without it such a sync opens an issue.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_TITLE: "Upstream sync needs a hand"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Fetch upstream
+        id: fetch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/stuckj/nixos-update-notifier.git
+          git fetch --tags upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+            git log --oneline HEAD..upstream/main
+          fi
+
+      - name: Merge upstream
+        id: merge
+        if: steps.fetch.outputs.new == 'true'
+        run: |
+          if git merge --no-edit upstream/main; then
+            exit 0
+          fi
+          {
+            echo "Merging upstream main clashed with this fork's changes in:"
+            echo
+            git diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/'
+            echo
+            echo "Fix it on a computer with the fork checked out:"
+            echo
+            echo '```'
+            echo 'git fetch upstream && git merge upstream/main'
+            echo '# fix the files above, then'
+            echo 'git add -A && git commit --no-edit && git push'
+            echo '```'
+          } > problem.md
+          git merge --abort
+          exit 1
+
+      - uses: DeterminateSystems/nix-installer-action@main
+        if: steps.fetch.outputs.new == 'true'
+
+      - name: Build
+        id: build
+        if: steps.fetch.outputs.new == 'true'
+        run: |
+          if nix build -L; then exit 0; fi
+          {
+            echo "Upstream merged cleanly but the package no longer builds."
+            echo "The build log is in run ${{ github.run_id }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > problem.md
+          exit 1
+
+      - name: Push
+        if: steps.fetch.outputs.new == 'true'
+        run: |
+          if git push origin HEAD:main; then exit 0; fi
+          {
+            echo "The merge built fine but could not be pushed."
+            echo
+            echo "Most likely upstream changed a file in \`.github/workflows/\`, which the default token may not push."
+            echo "Add the SYNC_TOKEN secret described at the top of \`.github/workflows/sync-upstream.yml\` and run this workflow again,"
+            echo "or run \`git fetch upstream && git merge upstream/main && git push\` once."
+          } > problem.md
+          exit 1
+
+      - name: Open an issue
+        if: failure() && hashFiles('problem.md') != ''
+        run: |
+          echo "" >> problem.md
+          echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" >> problem.md
+          existing=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file problem.md
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file problem.md
+          fi
+
+      - name: Close a solved issue
+        if: success()
+        run: |
+          for n in $(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Synced with upstream in run ${{ github.run_id }}."
+          done
