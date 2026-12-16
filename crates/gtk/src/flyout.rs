@@ -33,6 +33,10 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 thread_local! {
     static OPENED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When a click on the backdrop last closed the flyout. A double-click on the tray icon
+    /// while the flyout is open lands its first click there (closing the flyout) and its
+    /// second on the tray icon, which arrives as a fresh activation.
+    static DISMISSED: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The flyout and its backdrop while open; no flyout yet while waiting for a second
     /// click.
     static OPEN: RefCell<Option<(Option<ApplicationWindow>, Option<ApplicationWindow>)>> =
@@ -99,6 +103,14 @@ pub fn run_flyout(background: bool) -> Result<()> {
             } else {
                 close_flyout();
             }
+            return;
+        }
+        // Just closed by a click: this one makes it a double-click.
+        let after_dismiss = DISMISSED
+            .with(|d| d.take())
+            .is_some_and(|t| t.elapsed() < DOUBLE_CLICK);
+        if after_dismiss {
+            open_updates(app);
             return;
         }
         OPENED.with(|o| o.set(Some(Instant::now())));
@@ -383,6 +395,7 @@ fn backdrop(app: &Application) -> ApplicationWindow {
             if is_double_click() {
                 open_updates(&app);
             } else {
+                DISMISSED.with(|d| d.set(Some(Instant::now())));
                 close_flyout();
             }
         });
