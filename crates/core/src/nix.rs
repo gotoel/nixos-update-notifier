@@ -176,6 +176,13 @@ pub async fn closure_names(path: &str) -> ClosureNames {
 /// Evaluate the `.drvPath` of a host's `system.build.toplevel` for a given flake ref.
 ///
 /// Evaluating `drvPath` *instantiates* the derivation (writes the `.drv` to the store)
+/// The flake ref every evaluation and the rebuild use for the user's repo: `path:`, read as
+/// plain files. The rebuild has to use it (root stops at git's ownership check on a checkout
+/// the user owns), so the check must too: a bare path is read through git, which leaves out
+/// untracked files and empty folders, and the running system would never match.
+pub fn repo_flake_ref(repo: &Path) -> String {
+    format!("path:{}", repo.display())
+}
 /// but does NOT realise it — no outputs are built or substituted, so nothing is
 /// downloaded. This is the offline signal we compare to decide "updates available".
 /// With `reference_lock`, the flake is evaluated against THAT lock file instead of its own.

@@ -391,7 +391,7 @@ pub async fn preview(cfg: &Config, target: Version) -> Result<UpgradePreview> {
             .with_context(|| format!("rendering the locked ref of {name}"))?;
         overrides.push((name.clone(), r));
     }
-    let repo_ref = repo.display().to_string();
+    let repo_ref = nix::repo_flake_ref(&repo);
     let current_drv = nix::toplevel_drv_path(&repo_ref, &cfg.host_attr, None, &[])
         .await
         .context("evaluating current toplevel drvPath")?;

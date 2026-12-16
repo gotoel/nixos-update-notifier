@@ -250,7 +250,7 @@ pub async fn run(cfg: &Config) -> Result<CheckOutcome> {
         cfg.exclude_inputs
     );
 
-    let repo_ref = cfg.flake_path.display().to_string();
+    let repo_ref = nix::repo_flake_ref(&cfg.flake_path);
     let scratch = scratch_flake(&cfg.flake_path, "check").await?;
     let base_lock = tokio::fs::read_to_string(scratch.join("flake.lock"))
         .await
@@ -444,7 +444,7 @@ async fn backup_matches_running(cfg: &Config) -> bool {
     let Some(backup) = crate::apply::revertable_lock_backup(&cfg.flake_path).await else {
         return false;
     };
-    let repo_ref = cfg.flake_path.display().to_string();
+    let repo_ref = nix::repo_flake_ref(&cfg.flake_path);
     match nix::toplevel_drv_path(&repo_ref, &cfg.host_attr, Some(&backup), &[]).await {
         Ok(drv) => is_running_system(&drv).await == Some(true),
         Err(e) => {
