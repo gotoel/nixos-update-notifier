@@ -100,6 +100,17 @@ in
       '';
     };
 
+    mutableConfig = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Write the config file as an ordinary editable file instead of a read-only link into
+        the Nix store, so the Settings window can save. The options here fill it in on the
+        first switch, and again whenever they change; edits made in the Settings window are
+        kept until then.
+      '';
+    };
+
     checkReleases = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -159,7 +170,26 @@ in
   config = lib.mkIf cfg.enable {
     home.packages = [ cfg.package ];
 
-    xdg.configFile."nixos-update-notifier/config.toml".source = configFile;
+    xdg.configFile."nixos-update-notifier/config.toml" = lib.mkIf (!cfg.mutableConfig) {
+      source = configFile;
+    };
+
+    # An editable copy, refreshed only when the options above produce a different file
+    # (`.nix-source` remembers which one it was copied from). After linkGeneration, which
+    # removes the read-only link an earlier generation left there.
+    home.activation.nixosUpdateNotifierConfig = lib.mkIf cfg.mutableConfig (
+      lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+        nun_dir="${config.xdg.configHome}/nixos-update-notifier"
+        nun_file="$nun_dir/config.toml"
+        if [ -L "$nun_file" ] || [ ! -e "$nun_file" ] \
+          || [ "$(readlink "$nun_dir/.nix-source" 2>/dev/null)" != "${configFile}" ]; then
+          run mkdir -p "$nun_dir"
+          run rm -f "$nun_file"
+          run install -m 644 ${configFile} "$nun_file"
+          run ln -sfn ${configFile} "$nun_dir/.nix-source"
+        fi
+      ''
+    );
 
     systemd.user.services.nixos-update-notifier = {
       Unit = {
