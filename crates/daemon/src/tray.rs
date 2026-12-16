@@ -8,6 +8,13 @@
 use crate::state::{Command, CommandTx, Status};
 use ksni::menu::{MenuItem, StandardItem};
 use nun_core::config::Icons;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Two clicks closer together than this are a double-click. SNI has no double-click event,
+/// so a single click waits this long before acting.
+const DOUBLE_CLICK: Duration = Duration::from_millis(350);
 
 pub struct NixTray {
     pub status: Status,
@@ -16,6 +23,15 @@ pub struct NixTray {
     /// A switch activated but did not finish. Keeps the apply action reachable even with
     /// nothing pending, which is exactly the state that leaves it needing a re-run.
     pub apply_incomplete: bool,
+    /// Tray clicks: when the last one came, and a counter that lets a waiting single click
+    /// see that a second click turned it into a double-click.
+    pub clicks: Clicks,
+}
+
+#[derive(Default)]
+pub struct Clicks {
+    last: Option<Instant>,
+    seq: Arc<AtomicU64>,
 }
 
 impl NixTray {
@@ -25,6 +41,7 @@ impl NixTray {
             icons,
             tx,
             apply_incomplete: false,
+            clicks: Clicks::default(),
         }
     }
 
@@ -93,9 +110,26 @@ impl ksni::Tray for NixTray {
         }
     }
 
-    /// Left-click opens the flyout; "View updates…" in the menu opens the full window.
+    /// A click opens the flyout, a double-click the full window, as on Windows.
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(Command::ShowFlyout);
+        let now = Instant::now();
+        let seq = self.clicks.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.clicks.last.is_some_and(|t| now.duration_since(t) < DOUBLE_CLICK) {
+            // The second click of a pair: the waiting first click sees `seq` move on and
+            // does nothing.
+            self.clicks.last = None;
+            self.send(Command::ViewUpdates);
+            return;
+        }
+        self.clicks.last = Some(now);
+        let counter = self.clicks.seq.clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(DOUBLE_CLICK);
+            if counter.load(Ordering::SeqCst) == seq {
+                let _ = tx.send(Command::ShowFlyout);
+            }
+        });
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -180,6 +214,7 @@ mod tests {
             icons: Icons::default(),
             tx,
             apply_incomplete,
+            clicks: Clicks::default(),
         }
     }
 

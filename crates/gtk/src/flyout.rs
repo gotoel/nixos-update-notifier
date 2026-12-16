@@ -1,7 +1,11 @@
 //! The tray flyout: a small panel above the taskbar, opened by a left-click on the tray
 //! icon. It shows the count, the first few updates, and Open / Install all, the way the
-//! Windows 11 tray flyouts do. Clicking the tray icon again, pressing Esc or clicking
-//! elsewhere closes it.
+//! Windows 11 tray flyouts do. Clicking anywhere outside it (the tray icon too) or pressing
+//! Esc closes it.
+//!
+//! It does not close on losing focus: on KWin a layer surface gets focus as it appears and
+//! loses it again a moment later, so a focus rule closed it right after a single click.
+//! An invisible full-screen layer behind it catches the click outside instead.
 
 use crate::client::Client;
 use crate::fluent;
@@ -12,7 +16,6 @@ use gtk::{glib, Align, Application, ApplicationWindow, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use nun_core::config::Config;
 use nun_core::diff::PackageChange;
-use std::cell::Cell;
 use std::rc::Rc;
 
 const APP_ID_FLYOUT: &str = "org.nixos.UpdateNotifier.Flyout";
@@ -22,9 +25,13 @@ const SHOWN: usize = 5;
 pub fn run_flyout() -> Result<()> {
     let app = Application::builder().application_id(APP_ID_FLYOUT).build();
     app.connect_activate(|app| {
-        // A second click on the tray icon closes the open flyout, as on Windows.
-        if let Some(existing) = app.active_window().or_else(|| app.windows().into_iter().next()) {
-            existing.close();
+        // Already open (a second activation): close it, as a second tray click does on
+        // Windows.
+        let open = app.windows();
+        if !open.is_empty() {
+            for w in open {
+                w.close();
+            }
             return;
         }
         fluent::install();
@@ -56,7 +63,19 @@ fn build_flyout(app: &Application) {
         window.set_anchor(Edge::Right, true);
         window.set_margin(Edge::Bottom, 12);
         window.set_margin(Edge::Right, 12);
-        window.set_keyboard_mode(KeyboardMode::OnDemand);
+        // Keyboard focus while open, so Esc works; the backdrop takes care of clicks.
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
+        let backdrop = backdrop(app);
+        let w = window.clone();
+        backdrop.connect_close_request(move |_| {
+            w.close();
+            glib::Propagation::Proceed
+        });
+        let b = backdrop.clone();
+        window.connect_close_request(move |_| {
+            b.close();
+            glib::Propagation::Proceed
+        });
     }
 
     let status = client
@@ -257,14 +276,33 @@ fn build_flyout(app: &Application) {
         });
     }
     window.add_controller(keys);
-    let was_active = Rc::new(Cell::new(false));
-    window.connect_is_active_notify(move |w| {
-        if w.is_active() {
-            was_active.set(true);
-        } else if was_active.get() {
-            w.close();
-        }
-    });
-
     window.present();
+}
+
+/// A transparent layer over the whole screen, under the flyout and over the taskbar: a click
+/// on it closes the flyout. Shown before the flyout, so the flyout stacks above it.
+fn backdrop(app: &Application) -> ApplicationWindow {
+    let b = ApplicationWindow::builder()
+        .application(app)
+        .decorated(false)
+        .build();
+    b.add_css_class("fl-backdrop");
+    b.init_layer_shell();
+    b.set_namespace(Some("nixos-update-notifier-backdrop"));
+    b.set_layer(Layer::Top);
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        b.set_anchor(edge, true);
+    }
+    // Over panels' reserved space too, so a click on the tray icon lands here.
+    b.set_exclusive_zone(-1);
+    b.set_keyboard_mode(KeyboardMode::None);
+    let click = gtk::GestureClick::new();
+    click.set_button(0);
+    {
+        let b = b.clone();
+        click.connect_pressed(move |_, _, _, _| b.close());
+    }
+    b.add_controller(click);
+    b.present();
+    b
 }
