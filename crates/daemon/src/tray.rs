@@ -63,6 +63,17 @@ impl NixTray {
 }
 
 impl ksni::Tray for NixTray {
+    /// The package's own icons (`share/icons` next to `bin/`), so the tray finds them
+    /// even when the profile's icon directories are not searched.
+    fn icon_theme_path(&self) -> String {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("share/icons")))
+            .filter(|p| p.is_dir())
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    }
+
     fn id(&self) -> String {
         "org.nixos.UpdateNotifier".into()
     }

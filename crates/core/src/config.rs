@@ -115,9 +115,12 @@ impl Default for Icons {
             idle: "update-none".into(),
             checking: "view-refresh".into(),
             applying: "system-software-update".into(),
-            system_changes: "update-low".into(),
-            updates_available: "update-medium".into(),
-            error: "dialog-error".into(),
+            // This fork's own icons (share/icons/hicolor, installed with the package): an
+            // orange dot for waiting updates and a red one for a failure, whatever the icon
+            // theme does with its `update-*` icons (Win11 themes draw a blue dot).
+            system_changes: "nixos-update-notifier-updates".into(),
+            updates_available: "nixos-update-notifier-updates".into(),
+            error: "nixos-update-notifier-error".into(),
         }
     }
 }
