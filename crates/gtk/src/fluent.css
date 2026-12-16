@@ -1,6 +1,6 @@
-/* Windows 11 (Fluent) dark look for every window of the GTK client.
+/* The dark look for every window of the GTK client.
    Loaded over GTK's built-in Adwaita at user priority, so the system GTK theme
-   (Breeze, etc.) does not leak in. Colours follow Fluent's dark palette. */
+   (Breeze, etc.) does not leak in. Dark palette with one blue accent. */
 
 window, window.background, dialog {
   background-color: #202020;

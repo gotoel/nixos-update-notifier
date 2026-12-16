@@ -1,5 +1,5 @@
-//! The Windows 11 (Fluent) look shared by every window of the GTK client: the stylesheet,
-//! a Fluent title bar, and the card rows the updates window and flyout are built from.
+//! The look shared by every window of the GTK client: the stylesheet,
+//! a custom title bar, and the card rows the updates window and flyout are built from.
 
 use gtk::prelude::*;
 use gtk::{Align, Orientation};
@@ -39,7 +39,7 @@ pub fn install() {
     }
 }
 
-/// A Fluent title bar: the app's icon and name on the left, Fluent's square caption
+/// A custom title bar: the app's icon and name on the left, square caption
 /// buttons on the right.
 ///
 /// The caption buttons are our own rather than GTK's: GTK draws its window controls with
@@ -56,7 +56,7 @@ pub fn titlebar(name: &str) -> gtk::HeaderBar {
     label.add_css_class("fl-app-name");
     start.append(&label);
     bar.pack_start(&start);
-    // An empty title widget keeps the name on the left, where Windows puts it.
+    // An empty title widget keeps the name on the left, next to the icon.
     bar.set_title_widget(Some(&gtk::Box::new(Orientation::Horizontal, 0)));
 
     // pack_end places right to left.
@@ -189,7 +189,7 @@ pub fn chevron() -> gtk::Widget {
     i.upcast()
 }
 
-/// A list styled as Fluent cards.
+/// A list styled as cards.
 pub fn card_list(separate: bool) -> gtk::ListBox {
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::None);

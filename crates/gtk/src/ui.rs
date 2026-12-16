@@ -446,7 +446,7 @@ pub(crate) fn build_updates_window(app: &Application) -> ApplicationWindow {
         let check_label = check_label.clone();
         let apply_btn = apply_btn.clone();
         move |status: &str| {
-            // Offered only when there is something to install, as on Windows.
+            // Offered only when there is something to install.
             apply_btn.set_visible(matches!(
                 status,
                 "updates" | "system-changes" | "not-applied"

@@ -1,6 +1,6 @@
 //! The tray flyout: a small panel above the taskbar, opened by a left-click on the tray
-//! icon. It shows the count, the first few updates, and Open / Install all, the way the
-//! Windows 11 tray flyouts do. Clicking anywhere outside it (the tray icon too) or pressing
+//! icon. It shows the count, the first few updates, and Open / Install all, like a
+//! system tray flyout. Clicking anywhere outside it (the tray icon too) or pressing
 //! Esc closes it.
 //!
 //! It does not close on losing focus: on KWin a layer surface gets focus as it appears and
@@ -96,7 +96,7 @@ pub fn run_flyout(background: bool) -> Result<()> {
         }
         // Already open (a second activation, from trays that report both clicks): a
         // double-click opens the full window; a later click closes the flyout, as a second
-        // tray click does on Windows.
+        // tray click usually does.
         if OPEN.with(|o| o.borrow().is_some()) {
             if is_double_click() {
                 open_updates(app);
