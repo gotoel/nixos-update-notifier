@@ -27,7 +27,11 @@ enum Cmd {
     /// Show the pending-updates window (default).
     Updates,
     /// Show the small flyout above the tray (left-click on the tray icon).
-    Flyout,
+    Flyout {
+        /// Start without showing it, and stay running to show it quickly when activated.
+        #[arg(long)]
+        background: bool,
+    },
     /// Show live progress of a running apply.
     Progress,
     /// Show the settings editor.
@@ -55,7 +59,7 @@ fn main() -> Result<()> {
     match Cli::parse().command.unwrap_or(Cmd::Updates) {
         Cmd::Updates => ui::run_updates_window(),
         Cmd::Progress => ui::run_progress_window(),
-        Cmd::Flyout => flyout::run_flyout(),
+        Cmd::Flyout { background } => flyout::run_flyout(background),
         Cmd::Settings { config } => {
             let path = Config::resolve_path(config)?;
             ui::run_settings_window(path)

@@ -119,6 +119,11 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
         .await
         .context("registering StatusNotifierItem (is a StatusNotifierHost running?)")?;
 
+    // Start the tray flyout hidden, so a click shows it at once (see `Command::ShowFlyout`).
+    if let Err(e) = spawn_gtk(&["flyout", "--background"]) {
+        tracing::warn!("could not start the flyout: {e:#}");
+    }
+
     // Scheduling is a wall-clock THRESHOLD, polled once a minute — not a monotonic
     // interval. Tokio's timer is driven by a monotonic clock, which on Linux does not
     // advance while the machine is suspended, so on a laptop a 24h interval silently
@@ -315,6 +320,12 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             }
 
             Command::ShowFlyout => {
+                // Ask the waiting flyout to show itself: a new process takes about 0.3 s to
+                // put a window up, too slow to catch the second click of a double-click.
+                // Start one only when none is running.
+                if activate_flyout().await {
+                    continue;
+                }
                 if let Err(e) = spawn_gtk(&["flyout"]) {
                     tracing::warn!("could not open the flyout: {e:#}");
                 }
@@ -506,6 +517,24 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
     check::cleanup_own_artifacts().await;
 
     Ok(())
+}
+
+/// Activate the running flyout process (a GApplication) over D-Bus. `false` if none runs.
+async fn activate_flyout() -> bool {
+    let Ok(conn) = zbus::Connection::session().await else {
+        return false;
+    };
+    let platform_data: std::collections::HashMap<&str, zbus::zvariant::Value> =
+        std::collections::HashMap::new();
+    conn.call_method(
+        Some("org.nixos.UpdateNotifier.Flyout"),
+        "/org/nixos/UpdateNotifier/Flyout",
+        Some("org.freedesktop.Application"),
+        "Activate",
+        &(platform_data,),
+    )
+    .await
+    .is_ok()
 }
 
 /// Ask the daemon that owns the bus name to open its updates window.

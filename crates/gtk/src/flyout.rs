@@ -16,25 +16,53 @@ use gtk::{glib, Align, Application, ApplicationWindow, Orientation};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use nun_core::config::Config;
 use nun_core::diff::PackageChange;
+use std::cell::Cell;
 use std::rc::Rc;
 
 const APP_ID_FLYOUT: &str = "org.nixos.UpdateNotifier.Flyout";
 /// How many updates the flyout lists before pointing to the full window.
 const SHOWN: usize = 5;
+/// A second click this soon after the flyout opened makes a double-click: the full window.
+/// Plasma's tray reports only the first click of a double-click, so the second lands on the
+/// backdrop over the tray icon (or, from other trays, arrives as a second activation).
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
 
-pub fn run_flyout() -> Result<()> {
+thread_local! {
+    static OPENED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+fn is_double_click() -> bool {
+    OPENED.with(|o| o.get()).is_some_and(|t| t.elapsed() < DOUBLE_CLICK)
+}
+
+/// Run the flyout. The process stays running after the flyout closes, so the next tray
+/// click (an activation over D-Bus from the daemon) shows it without starting a program.
+/// With `background`, the first activation (this process's own start) shows nothing.
+pub fn run_flyout(background: bool) -> Result<()> {
     let app = Application::builder().application_id(APP_ID_FLYOUT).build();
-    app.connect_activate(|app| {
+    app.connect_startup(|app| {
+        fluent::install();
+        // Keep running with no window open.
+        std::mem::forget(app.hold());
+    });
+    let skip_first = Cell::new(background);
+    app.connect_activate(move |app| {
+        if skip_first.replace(false) {
+            return;
+        }
         // Already open (a second activation): close it, as a second tray click does on
         // Windows.
         let open = app.windows();
         if !open.is_empty() {
+            if is_double_click() {
+                spawn_self(&["updates"]);
+            }
             for w in open {
                 w.close();
             }
             return;
         }
-        fluent::install();
+        OPENED.with(|o| o.set(Some(std::time::Instant::now())));
         build_flyout(app);
     });
     app.run_with_args::<&str>(&[]);
@@ -287,6 +315,11 @@ fn backdrop(app: &Application) -> ApplicationWindow {
         .decorated(false)
         .build();
     b.add_css_class("fl-backdrop");
+    // Something to lay out and draw, so the surface is mapped.
+    let fill = gtk::Box::new(Orientation::Vertical, 0);
+    fill.set_hexpand(true);
+    fill.set_vexpand(true);
+    b.set_child(Some(&fill));
     b.init_layer_shell();
     b.set_namespace(Some("nixos-update-notifier-backdrop"));
     b.set_layer(Layer::Top);
@@ -300,7 +333,12 @@ fn backdrop(app: &Application) -> ApplicationWindow {
     click.set_button(0);
     {
         let b = b.clone();
-        click.connect_pressed(move |_, _, _, _| b.close());
+        click.connect_pressed(move |_, _, _, _| {
+            if is_double_click() {
+                spawn_self(&["updates"]);
+            }
+            b.close();
+        });
     }
     b.add_controller(click);
     b.present();
