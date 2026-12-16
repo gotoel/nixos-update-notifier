@@ -12,6 +12,8 @@ A local fork of [stuckj/nixos-update-notifier](https://github.com/stuckj/nixos-u
 - The root rebuild reads the config as a `path:` flake, so a git checkout owned by the user
   works.
 
+![The update window and the tray flyout, with sample updates](docs/fluent-preview.png)
+
 Pull upstream changes with `git fetch upstream && git merge upstream/main`.
 
 
