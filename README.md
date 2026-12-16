@@ -1,4 +1,19 @@
-# nixos-update-notifier
+# nixos-update-notifier (Windows 11 fork)
+
+A local fork of [stuckj/nixos-update-notifier](https://github.com/stuckj/nixos-update-notifier)
+(remote `upstream`). What differs:
+
+- Every window has a Windows 11 (Fluent) dark look: `crates/gtk/src/fluent.css`, loaded over
+  GTK's Adwaita so the desktop's GTK theme does not show through, with Fluent caption buttons.
+- The update window is laid out like Windows Update: status, Check for updates / Install all,
+  updates grouped into Installed software and Build-time only, and More options cards.
+- Left-click on the tray icon opens a flyout above the taskbar (`flyout` subcommand, placed
+  with gtk4-layer-shell); the menu still has "View updates…".
+- The root rebuild reads the config as a `path:` flake, so a git checkout owned by the user
+  works.
+
+Pull upstream changes with `git fetch upstream && git merge upstream/main`.
+
 
 A system-tray update notifier for **flake-based NixOS** — the Ubuntu update notifier, but
 for NixOS flakes.

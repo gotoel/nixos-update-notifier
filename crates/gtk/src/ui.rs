@@ -5,6 +5,7 @@
 //! GTK owns its own main thread here, entirely decoupled from the daemon's tokio loop.
 
 use crate::client::Client;
+use crate::fluent;
 use anyhow::{Context, Result};
 use gtk::prelude::*;
 use gtk::{glib, Align, Application, ApplicationWindow, Orientation};
@@ -37,6 +38,7 @@ pub fn run_updates_window() -> Result<()> {
             existing.present();
             return;
         }
+        fluent::install();
         build_updates_window(app);
     });
     // Don't let GTK parse our process args (clap already did).
@@ -48,15 +50,24 @@ fn build_updates_window(app: &Application) {
     // Connect to the daemon; `None` means it isn't running (handled gracefully below).
     let client: Option<Rc<Client>> = Client::connect().ok().map(Rc::new);
 
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::None);
-    list.add_css_class("boxed-list");
+    let list = fluent::card_list(false);
 
+    // The status block at the top: an icon in a circle, a heading, and when it last checked.
     let header = gtk::Label::new(None);
     header.set_halign(Align::Start);
-    header.set_margin_start(8);
-    header.set_margin_top(8);
-    header.set_margin_bottom(4);
+    header.set_xalign(0.0);
+    header.set_wrap(true);
+    header.add_css_class("fl-hero-title");
+    let hero_sub = gtk::Label::new(None);
+    hero_sub.set_halign(Align::Start);
+    hero_sub.set_xalign(0.0);
+    hero_sub.add_css_class("fl-caption");
+    let hero_icon = fluent::status_icon("view-refresh-symbolic", "", false);
+    // The "Last install" card in More options, kept current by the refresh.
+    let last_install = gtk::Label::new(None);
+    // Which package groups are open, kept across repaints.
+    let open_installed = Rc::new(std::cell::Cell::new(true));
+    let open_build = Rc::new(std::cell::Cell::new(false));
 
     // What the list currently displays. The periodic poll compares against this and
     // returns early when nothing has changed — rebuilding the rows resets the scroll
@@ -78,6 +89,11 @@ fn build_updates_window(app: &Application) {
     let refresh = {
         let list = list.clone();
         let header = header.clone();
+        let hero_sub = hero_sub.clone();
+        let hero_icon = hero_icon.clone();
+        let last_install = last_install.clone();
+        let open_installed = open_installed.clone();
+        let open_build = open_build.clone();
         let client = client.clone();
         let rendered = rendered.clone();
         move || {
@@ -102,6 +118,8 @@ fn build_updates_window(app: &Application) {
             match &client {
                 None => {
                     header.set_text("Daemon not running");
+                    hero_sub.set_text("The notifier service is not running");
+                    fluent::set_status_icon(&hero_icon, "dialog-warning-symbolic", "warn");
                     let row = gtk::Label::new(Some(
                         "Start the nixos-update-notifier service, then Refresh.",
                     ));
@@ -304,25 +322,44 @@ fn build_updates_window(app: &Application) {
                                      Press Check now to look for updates.",
                                 ),
                             ),
-                            (_, true) => (
-                                "System is up to date".to_string(),
-                                Some("No pending updates."),
-                            ),
+                            // The status block says it; an empty card would only repeat it.
+                            (_, true) => ("You're up to date".to_string(), None),
                             (_, false) => {
                                 let build_only = changes.iter().filter(|c| !c.runtime).count();
                                 let installed = changes.len() - build_only;
-                                let h = if build_only > 0 {
+                                let h = if installed > 0 {
                                     format!(
-                                        "{installed} update(s) to installed software \
-                                         · {build_only} build-time only"
+                                        "{installed} update{} ready",
+                                        if installed == 1 { "" } else { "s" }
                                     )
                                 } else {
-                                    format!("{} package change(s)", changes.len())
+                                    format!("{build_only} build-time change{} ready", if build_only == 1 { "" } else { "s" })
                                 };
                                 (h, None)
                             }
                         };
                         header.set_text(&heading);
+                        let (icon, tone) = match status.as_str() {
+                            "checking" => ("content-loading-symbolic", ""),
+                            "applying" => ("system-software-update-symbolic", ""),
+                            "error" => ("dialog-warning-symbolic", "warn"),
+                            "updates" | "system-changes" | "not-applied" => {
+                                ("view-refresh-symbolic", "")
+                            }
+                            _ if !changes.is_empty() => ("view-refresh-symbolic", ""),
+                            _ if c.last_check().is_none() => ("view-refresh-symbolic", ""),
+                            _ => ("object-select-symbolic", "ok"),
+                        };
+                        fluent::set_status_icon(&hero_icon, icon, tone);
+                        last_install.set_text(match details.apply.state {
+                            ApplyState::None => "Nothing installed since you logged in",
+                            ApplyState::Running => "Installing now",
+                            ApplyState::Succeeded => "The last install finished",
+                            ApplyState::Failed => "The last install failed; the reason is above",
+                            ApplyState::PartlyApplied => {
+                                "The last install only partly finished; see above"
+                            }
+                        });
 
                         if let Some(note) = empty_note {
                             let row = gtk::Label::new(Some(note));
@@ -334,32 +371,50 @@ fn build_updates_window(app: &Application) {
                         for w in &after_note {
                             list.append(w);
                         }
-                        // Updates to installed software first — that is what the user came
-                        // to read; build-time churn is context, not the headline.
+                        // Updates to installed software first, open — that is what the user
+                        // came to read; build-time churn is context, folded away.
                         let mut ordered: Vec<&PackageChange> = changes.iter().collect();
-                        ordered.sort_by_key(|c| (!c.runtime, c.name.clone()));
-                        for change in ordered {
-                            list.append(&update_row(change));
+                        ordered.sort_by_key(|c| c.name.clone());
+                        let (installed, build): (Vec<&PackageChange>, Vec<&PackageChange>) =
+                            ordered.into_iter().partition(|c| c.runtime);
+                        if !installed.is_empty() {
+                            list.append(&package_group(
+                                "applications-other-symbolic",
+                                "Installed software",
+                                &format!("{} updates to software on this PC", installed.len()),
+                                &installed,
+                                &open_installed,
+                            ));
+                        }
+                        if !build.is_empty() {
+                            list.append(&package_group(
+                                "applications-engineering-symbolic",
+                                "Build-time only",
+                                &format!(
+                                    "{} tools used to build your system, not installed on it",
+                                    build.len()
+                                ),
+                                &build,
+                                &open_build,
+                            ));
                         }
 
                         // Dates what is on screen. Without it, "System is up to date" gives
                         // no way to tell a check from a minute ago from one that last ran
                         // before the machine was suspended for a week.
-                        if let Some(secs) = c.last_check() {
-                            let foot = gtk::Label::new(Some(&format!(
-                                "Last checked {}",
+                        hero_sub.set_text(&match c.last_check() {
+                            Some(secs) => format!(
+                                "Last checked: {} · checks download nothing",
                                 relative_time(secs)
-                            )));
-                            foot.set_xalign(0.0);
-                            foot.set_margin_start(8);
-                            foot.set_margin_top(12);
-                            foot.set_margin_bottom(6);
-                            foot.add_css_class("dim-label");
-                            list.append(&foot);
-                        }
+                            ),
+                            None => "Not checked yet".to_string(),
+                        });
+                        // Nothing to list: hide the empty card group.
+                        list.set_visible(list.first_child().is_some());
                     }
                     Err(e) => {
                         header.set_text("Could not read updates from the daemon");
+                        fluent::set_status_icon(&hero_icon, "dialog-error-symbolic", "err");
                         let row = gtk::Label::new(Some(&e.to_string()));
                         list.append(&row);
                     }
@@ -369,16 +424,12 @@ fn build_updates_window(app: &Application) {
     };
     refresh();
 
-    let scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(&list)
-        .build();
-
     // Buttons: Check now (trigger a daemon check), Apply, Refresh.
-    let check_btn = gtk::Button::with_label("Check now");
+    let check_btn = gtk::Button::with_label("Check for updates");
     let check_spinner = gtk::Spinner::new();
     let check_label = gtk::Label::new(Some("Checking…"));
+    let apply_btn = gtk::Button::with_label("Install all");
+    apply_btn.add_css_class("suggested-action");
     check_label.add_css_class("dim-label");
     check_spinner.set_visible(false);
     check_label.set_visible(false);
@@ -388,7 +439,13 @@ fn build_updates_window(app: &Application) {
         let check_btn = check_btn.clone();
         let check_spinner = check_spinner.clone();
         let check_label = check_label.clone();
+        let apply_btn = apply_btn.clone();
         move |status: &str| {
+            // Offered only when there is something to install, as on Windows.
+            apply_btn.set_visible(matches!(
+                status,
+                "updates" | "system-changes" | "not-applied"
+            ));
             let (checking, sensitive) = check_indicator(status);
             check_spinner.set_visible(checking);
             check_spinner.set_spinning(checking);
@@ -408,8 +465,6 @@ fn build_updates_window(app: &Application) {
         });
     }
 
-    let apply_btn = gtk::Button::with_label("Apply updates");
-    apply_btn.add_css_class("suggested-action");
     {
         let client = client.clone();
         apply_btn.connect_clicked(move |_| {
@@ -417,12 +472,6 @@ fn build_updates_window(app: &Application) {
                 let _ = c.apply();
             }
         });
-    }
-
-    let refresh_btn = gtk::Button::with_label("Refresh");
-    {
-        let refresh = refresh.clone();
-        refresh_btn.connect_clicked(move |_| refresh());
     }
 
     // Keep the window in sync with daemon state via a light poll.
@@ -462,32 +511,97 @@ fn build_updates_window(app: &Application) {
         });
     }
 
-    let buttons = gtk::Box::new(Orientation::Horizontal, 8);
-    buttons.set_margin_start(8);
-    buttons.set_margin_end(8);
-    buttons.set_margin_top(4);
-    buttons.set_margin_bottom(8);
-    buttons.append(&check_btn);
-    buttons.append(&check_spinner);
-    buttons.append(&check_label);
-    buttons.append(&apply_btn);
-    let spacer = gtk::Box::new(Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    buttons.append(&spacer);
-    buttons.append(&refresh_btn);
+    let hero_text = gtk::Box::new(Orientation::Vertical, 4);
+    hero_text.set_valign(Align::Center);
+    hero_text.set_hexpand(true);
+    hero_text.append(&header);
+    hero_text.append(&hero_sub);
+    let hero = gtk::Box::new(Orientation::Horizontal, 20);
+    hero.append(&hero_icon);
+    hero.append(&hero_text);
+    let hero_buttons = gtk::Box::new(Orientation::Horizontal, 8);
+    hero_buttons.set_valign(Align::Center);
+    hero_buttons.append(&check_spinner);
+    hero_buttons.append(&check_label);
+    hero_buttons.append(&check_btn);
+    hero_buttons.append(&apply_btn);
+    hero.append(&hero_buttons);
 
-    let vbox = gtk::Box::new(Orientation::Vertical, 0);
-    vbox.append(&header);
-    vbox.append(&scroller);
-    vbox.append(&buttons);
+    let title = gtk::Label::new(Some("NixOS updates"));
+    title.add_css_class("fl-title");
+    title.set_xalign(0.0);
+
+    let more = gtk::Label::new(Some("More options"));
+    more.add_css_class("fl-subtitle");
+    more.set_xalign(0.0);
+    more.set_margin_top(20);
+
+    let interval = Config::resolve_path(None)
+        .and_then(|p| Config::load(&p))
+        .map(|c| c.interval_secs)
+        // No config file yet means the default of 6 hours.
+        .unwrap_or(fluent::DEFAULT_INTERVAL_SECS);
+    let interval = format!("Every {}", fluent::duration_words(interval));
+    let options = fluent::card_list(true);
+    let change = gtk::Button::with_label(&interval);
+    change.set_tooltip_text(Some("Change in Advanced options"));
+    change.connect_clicked(|_| spawn_self(&["settings"]));
+    options.append(&fluent::card(
+        "alarm-symbolic",
+        "Check automatically",
+        "Checks download nothing; only Install all fetches packages",
+        Some(change.upcast_ref()),
+    ));
+    let history = fluent::card("document-open-recent-symbolic", "Last install", "", None);
+    last_install.set_xalign(0.0);
+    last_install.add_css_class("fl-caption");
+    if let Some(text) = history.first_child().and_then(|i| i.next_sibling()).and_downcast::<gtk::Box>() {
+        text.append(&last_install);
+    }
+    options.append(&history);
+    options.append(&fluent::card(
+        "emblem-system-symbolic",
+        "Advanced options",
+        "Flake path, host, pinned inputs, notifications",
+        Some(&fluent::chevron()),
+    ));
+    if let Some(row) = options.row_at_index(2) {
+        row.set_activatable(true);
+    }
+    options.connect_row_activated(|_, row| {
+        if row.index() == 2 {
+            spawn_self(&["settings"]);
+        }
+    });
+
+    let content = gtk::Box::new(Orientation::Vertical, 0);
+    content.set_margin_start(48);
+    content.set_margin_end(48);
+    content.set_margin_top(8);
+    content.set_margin_bottom(32);
+    content.append(&title);
+    hero.set_margin_top(24);
+    hero.set_margin_bottom(24);
+    content.append(&hero);
+    content.append(&list);
+    content.append(&more);
+    options.set_margin_top(10);
+    content.append(&options);
+
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(&content)
+        .build();
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("NixOS — Pending updates")
-        .default_width(600)
-        .default_height(540)
-        .child(&vbox)
+        .title("NixOS updates")
+        .default_width(920)
+        .default_height(820)
+        .child(&scroller)
         .build();
+    window.set_titlebar(Some(&fluent::titlebar("NixOS updates")));
     window.present();
 }
 
@@ -496,7 +610,7 @@ fn build_updates_window(app: &Application) {
 /// Coarse on purpose: the point is to tell a check from minutes ago apart from one that
 /// last ran before a week of suspend, not to report seconds. A clock that went backwards
 /// (NTP correction, timezone-less epoch skew) says "just now" rather than a negative age.
-fn relative_time(epoch_secs: u64) -> String {
+pub(crate) fn relative_time(epoch_secs: u64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -631,9 +745,15 @@ fn failure_box(title: &str, f: &Failure) -> gtk::Box {
 /// Open the apply progress window: another instance of this client, which GTK hands to an
 /// already-open window if there is one.
 fn open_progress_window() {
+    spawn_self(&["progress"]);
+}
+
+/// Start another instance of this client with `args` (a window GTK hands to an already
+/// open one of its kind).
+pub(crate) fn spawn_self(args: &[&str]) {
     match std::env::current_exe() {
         Ok(exe) => {
-            if let Ok(mut child) = std::process::Command::new(exe).arg("progress").spawn() {
+            if let Ok(mut child) = std::process::Command::new(exe).args(args).spawn() {
                 // Reaped off the main loop so the window never leaves a zombie behind.
                 std::thread::spawn(move || child.wait());
             }
@@ -844,12 +964,61 @@ fn release_box(
     Some(b)
 }
 
+/// A card that opens to show a group of package changes. `open` remembers whether it is
+/// open across repaints of the list.
+fn package_group(
+    icon: &str,
+    title: &str,
+    caption: &str,
+    changes: &[&PackageChange],
+    open: &Rc<std::cell::Cell<bool>>,
+) -> gtk::ListBoxRow {
+    let arrow = gtk::Image::from_icon_name(if open.get() {
+        "go-up-symbolic"
+    } else {
+        "go-down-symbolic"
+    });
+    arrow.set_pixel_size(12);
+    let head = gtk::Button::new();
+    head.add_css_class("fl-row-button");
+    head.set_child(Some(&fluent::card(icon, title, caption, Some(arrow.upcast_ref()))));
+
+    let rows = gtk::ListBox::new();
+    rows.set_selection_mode(gtk::SelectionMode::None);
+    rows.add_css_class("fl-sub");
+    for c in changes {
+        rows.append(&update_row(c));
+    }
+    let revealer = gtk::Revealer::builder()
+        .reveal_child(open.get())
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(150)
+        .child(&rows)
+        .build();
+    {
+        let open = open.clone();
+        let revealer = revealer.clone();
+        head.connect_clicked(move |_| {
+            let now = !open.get();
+            open.set(now);
+            revealer.set_reveal_child(now);
+            arrow.set_icon_name(Some(if now { "go-up-symbolic" } else { "go-down-symbolic" }));
+        });
+    }
+    let b = gtk::Box::new(Orientation::Vertical, 0);
+    b.append(&head);
+    b.append(&revealer);
+    let row = gtk::ListBoxRow::builder().activatable(false).child(&b).build();
+    row.add_css_class("fl-flush");
+    row
+}
+
 fn update_row(change: &PackageChange) -> gtk::Box {
     let row = gtk::Box::new(Orientation::Horizontal, 8);
-    row.set_margin_start(8);
-    row.set_margin_end(8);
-    row.set_margin_top(4);
-    row.set_margin_bottom(4);
+    row.set_margin_start(46);
+    row.set_margin_end(18);
+    row.set_margin_top(6);
+    row.set_margin_bottom(6);
 
     let (glyph, css) = match change.kind {
         ChangeKind::Added => ("＋", "success"),
@@ -887,7 +1056,7 @@ fn update_row(change: &PackageChange) -> gtk::Box {
     // nothing (zoom managed a 148-character line), so long values are truncated — but a
     // truncated value you cannot read is its own problem. Clicking the row expands it, the
     // way the Ubuntu updater does.
-    let full_versions = change.render_line_versions();
+    let full_versions = change.render_line_versions().replace(" -> ", "  →  ");
     let versions = gtk::Label::new(Some(&full_versions));
     versions.set_halign(Align::End);
     versions.add_css_class("dim-label");
@@ -926,7 +1095,7 @@ fn update_row(change: &PackageChange) -> gtk::Box {
     if let Some(url) = &change.changelog {
         let link = gtk::LinkButton::builder()
             .uri(url)
-            .label("changelog")
+            .label("Changelog")
             .build();
         row.append(&link);
     }
@@ -955,6 +1124,7 @@ pub fn run_settings_window(config_path: PathBuf) -> Result<()> {
 }
 
 fn build_settings_window(app: &Application, config_path: &std::path::Path) {
+    fluent::install();
     // Best-effort load; fall back to a blank template if the file doesn't parse yet.
     let cfg = Config::load(config_path).ok();
 
@@ -1042,10 +1212,11 @@ fn build_settings_window(app: &Application, config_path: &std::path::Path) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("NixOS Update Notifier — Settings")
-        .default_width(520)
+        .title("NixOS updates · Settings")
+        .default_width(560)
         .child(&vbox)
         .build();
+    window.set_titlebar(Some(&fluent::titlebar("NixOS updates · Settings")));
     window.present();
 }
 
@@ -1223,6 +1394,7 @@ pub(crate) fn run_progress(
 }
 
 fn build_progress_window(app: &Application, client: Option<Rc<dyn ApplyFeed>>) {
+    fluent::install();
     let heading = gtk::Label::new(Some("Applying updates…"));
     heading.set_halign(Align::Start);
     heading.set_margin_start(12);
@@ -1354,11 +1526,12 @@ fn build_progress_window(app: &Application, client: Option<Rc<dyn ApplyFeed>>) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("NixOS — Applying updates")
+        .title("NixOS updates · Installing")
         .default_width(720)
         .default_height(200)
         .child(&vbox)
         .build();
+    window.set_titlebar(Some(&fluent::titlebar("NixOS updates · Installing")));
 
     {
         let window = window.clone();

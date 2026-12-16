@@ -269,7 +269,10 @@ pub async fn rebuild_privileged(
     host: &str,
     cancel_flag: Option<&Path>,
 ) -> Result<RebootNeeded> {
-    let flake_target = format!("{}#{}", repo.display(), host);
+    // `path:` rather than the repo's git form: root reading a git checkout owned by the
+    // user stops at git's ownership check ("repository path is not owned by current user").
+    // A path flake is read as plain files, which is also what the check evaluated.
+    let flake_target = format!("path:{}#{}", repo.display(), host);
     println!("running: nixos-rebuild switch --flake {flake_target}");
 
     // Lead its own process group, so cancelling can take down the whole build tree.

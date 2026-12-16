@@ -104,6 +104,8 @@ pub enum Command {
     CheckNow,
     /// Open the "View updates…" window (tray only — spawns the GTK client).
     ViewUpdates,
+    /// Open the small flyout above the tray (left-click on the tray icon).
+    ShowFlyout,
     Apply,
     /// Ask an in-flight privileged rebuild to stop.
     CancelApply,

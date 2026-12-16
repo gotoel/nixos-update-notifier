@@ -19,6 +19,8 @@ replay = []
 nun-core = { path = "../core" }
 # The only crate in the workspace that links GTK system libraries.
 gtk = { package = "gtk4", version = "0.9", features = ["v4_10"] }
+# Places the tray flyout above the taskbar on Wayland (KWin supports wlr-layer-shell).
+gtk4-layer-shell = "0.5"
 # Blocking D-Bus proxy to the daemon (pure Rust).
 zbus = { workspace = true }
 serde_json = { workspace = true }

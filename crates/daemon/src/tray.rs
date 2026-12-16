@@ -93,9 +93,9 @@ impl ksni::Tray for NixTray {
         }
     }
 
-    /// Left-click opens the update list.
+    /// Left-click opens the flyout; "View updates…" in the menu opens the full window.
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.send(Command::ViewUpdates);
+        self.send(Command::ShowFlyout);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {

@@ -4,6 +4,8 @@
 //! to the running daemon over D-Bus; it holds no update logic of its own.
 
 mod client;
+mod fluent;
+mod flyout;
 #[cfg(feature = "replay")]
 mod replay;
 mod ui;
@@ -24,6 +26,8 @@ struct Cli {
 enum Cmd {
     /// Show the pending-updates window (default).
     Updates,
+    /// Show the small flyout above the tray (left-click on the tray icon).
+    Flyout,
     /// Show live progress of a running apply.
     Progress,
     /// Show the settings editor.
@@ -51,6 +55,7 @@ fn main() -> Result<()> {
     match Cli::parse().command.unwrap_or(Cmd::Updates) {
         Cmd::Updates => ui::run_updates_window(),
         Cmd::Progress => ui::run_progress_window(),
+        Cmd::Flyout => flyout::run_flyout(),
         Cmd::Settings { config } => {
             let path = Config::resolve_path(config)?;
             ui::run_settings_window(path)

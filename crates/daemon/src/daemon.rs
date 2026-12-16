@@ -314,6 +314,12 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                 }
             }
 
+            Command::ShowFlyout => {
+                if let Err(e) = spawn_gtk(&["flyout"]) {
+                    tracing::warn!("could not open the flyout: {e:#}");
+                }
+            }
+
             Command::Settings => {
                 if let Err(e) = spawn_gtk(&["settings", "--config", &config_path.to_string_lossy()])
                 {

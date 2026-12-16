@@ -5,6 +5,7 @@
   wrapGAppsHook4,
   glib,
   gtk4,
+  gtk4-layer-shell,
   gsettings-desktop-schemas,
   # Runtime tools we shell out to. `nix` and `nixos-rebuild` are intentionally NOT bundled
   # — they must be the system's so the store/rebuild stay consistent. We only ensure a few
@@ -38,6 +39,7 @@ rustPlatform.buildRustPackage rec {
   buildInputs = [
     glib
     gtk4
+    gtk4-layer-shell
     gsettings-desktop-schemas
   ];
 
