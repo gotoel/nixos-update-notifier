@@ -80,11 +80,13 @@ pub struct Config {
     // fails loudly instead of silently ignoring it.
     /// Icon theme names for each tray state. Freedesktop icon names are resolved by the
     /// active KDE/Plasma icon theme; override here if your theme lacks them.
-    #[serde(default)]
+    /// Not written when it is the default, so a file saved by the Settings window keeps
+    /// following the defaults when they change.
+    #[serde(default, skip_serializing_if = "Icons::is_default")]
     pub icons: Icons,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Icons {
     pub idle: String,
@@ -125,6 +127,26 @@ impl Default for Icons {
     }
 }
 
+impl Icons {
+    pub fn is_default(&self) -> bool {
+        *self == Icons::default()
+    }
+
+    /// The defaults before this fork had its own tray icons. The Settings window used to
+    /// write every icon into the file, so a saved file holds exactly this set; it is read
+    /// as "the defaults", not as a choice.
+    fn old_defaults() -> Self {
+        Self {
+            idle: "update-none".into(),
+            checking: "view-refresh".into(),
+            applying: "system-software-update".into(),
+            system_changes: "update-low".into(),
+            updates_available: "update-medium".into(),
+            error: "dialog-error".into(),
+        }
+    }
+}
+
 fn default_interval_secs() -> u64 {
     DEFAULT_INTERVAL_SECS
 }
@@ -150,8 +172,11 @@ impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading config file {}", path.display()))?;
-        let cfg: Config = toml::from_str(&text)
+        let mut cfg: Config = toml::from_str(&text)
             .with_context(|| format!("parsing config file {}", path.display()))?;
+        if cfg.icons == Icons::old_defaults() {
+            cfg.icons = Icons::default();
+        }
         cfg.validate()?;
         Ok(cfg)
     }
@@ -284,5 +309,27 @@ mod tests {
         let saved = toml::to_string_pretty(&c).unwrap();
         let back: Config = toml::from_str(&saved).unwrap();
         assert!(!back.pulse_tray_icon);
+    }
+
+    #[test]
+    fn default_icons_are_not_saved_and_old_saved_defaults_follow_the_new_ones() {
+        let c = base();
+        let saved = toml::to_string_pretty(&c).unwrap();
+        assert!(!saved.contains("[icons]"), "default icons are left out: {saved}");
+
+        let dir = std::env::temp_dir().join(format!("nun-icons-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let old = Config { icons: Icons::old_defaults(), ..base() };
+        std::fs::write(&path, toml::to_string_pretty(&old).unwrap()).unwrap();
+        assert_eq!(Config::load(&path).unwrap().icons, Icons::default());
+
+        // A real choice is kept.
+        let mut chosen = Icons::default();
+        chosen.updates_available = "my-icon".into();
+        let mine = Config { icons: chosen.clone(), ..base() };
+        std::fs::write(&path, toml::to_string_pretty(&mine).unwrap()).unwrap();
+        assert_eq!(Config::load(&path).unwrap().icons, chosen);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
