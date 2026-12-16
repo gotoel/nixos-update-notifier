@@ -114,7 +114,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
     };
 
     // Bring up the tray.
-    let tray_handle = NixTray::new(cfg.icons.clone(), tx.clone())
+    let tray_handle = NixTray::new(cfg.icons.clone(), cfg.pulse_tray_icon, tx.clone())
         .spawn()
         .await
         .context("registering StatusNotifierItem (is a StatusNotifierHost running?)")?;
@@ -294,12 +294,7 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
                 // which is bound to the ticker created at startup).
                 if let Ok(reloaded) = Config::load(&config_path) {
                     cfg = reloaded;
-                    tray_handle
-                        .update({
-                            let icons = cfg.icons.clone();
-                            move |t: &mut NixTray| t.icons = icons.clone()
-                        })
-                        .await;
+                    apply_tray_settings(&tray_handle, &cfg).await;
                 }
 
                 checking = true;
@@ -337,9 +332,23 @@ pub async fn run(config_path: PathBuf) -> Result<()> {
             }
 
             Command::Settings => {
-                if let Err(e) = spawn_gtk(&["settings", "--config", &config_path.to_string_lossy()])
-                {
+                let tx = tx.clone();
+                if let Err(e) = spawn_gtk_then(
+                    &["settings", "--config", &config_path.to_string_lossy()],
+                    move || {
+                        let _ = tx.send(Command::SettingsClosed);
+                    },
+                ) {
                     tracing::warn!("could not open settings window: {e:#}");
+                }
+            }
+
+            Command::SettingsClosed => {
+                // Only the tray's look changes here. The rest of the config (inputs,
+                // notifications) is swapped in at the start of the next check, never under
+                // a check or an apply that is running.
+                if let Ok(reloaded) = Config::load(&config_path) {
+                    apply_tray_settings(&tray_handle, &reloaded).await;
                 }
             }
 
@@ -874,6 +883,11 @@ fn gtk_client_exe() -> PathBuf {
 /// The child is waited on in its own task: an exited child stays a zombie until its parent
 /// reaps it, and the daemon outlives every window it opens.
 fn spawn_gtk(args: &[&str]) -> Result<()> {
+    spawn_gtk_then(args, || {})
+}
+
+/// Like `spawn_gtk`, then run `after` once the GTK client has exited.
+fn spawn_gtk_then(args: &[&str], after: impl FnOnce() + Send + 'static) -> Result<()> {
     let mut child = tokio::process::Command::new(gtk_client_exe())
         .args(args)
         .spawn()
@@ -884,8 +898,21 @@ fn spawn_gtk(args: &[&str]) -> Result<()> {
             Err(e) => tracing::warn!("waiting for GTK client: {e}"),
             _ => {}
         }
+        after();
     });
     Ok(())
+}
+
+/// Copy the config's tray options (icons, pulsing) into the tray.
+async fn apply_tray_settings(handle: &ksni::Handle<NixTray>, cfg: &Config) {
+    let icons = cfg.icons.clone();
+    let pulse = cfg.pulse_tray_icon;
+    handle
+        .update(move |t: &mut NixTray| {
+            t.icons = icons.clone();
+            t.pulse = pulse;
+        })
+        .await;
 }
 
 /// Report a failure that stopped an apply before the rebuild: notify, show the error state,

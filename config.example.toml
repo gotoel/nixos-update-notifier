@@ -27,6 +27,11 @@ interval = 21600
 # Fire desktop notifications when updates appear.
 notify = true
 
+# Make the tray icon pulse while package updates are waiting (the tray item's
+# NeedsAttention state). Off, the icon still changes to icons.updates_available but stays
+# still.
+pulse_tray_icon = true
+
 # Look for new NixOS stable releases and offer an upgrade (notification + update window).
 # The upgrade itself is always a separate, explicit action. No effect on nixos-unstable.
 check_releases = true

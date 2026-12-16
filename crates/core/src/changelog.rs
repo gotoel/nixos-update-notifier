@@ -173,6 +173,7 @@ mod tests {
             nixpkgs_ref_for_changelogs: explicit.map(str::to_string),
             check_releases: true,
             release_inputs: crate::config::default_release_inputs(),
+            pulse_tray_icon: true,
             icons: crate::config::Icons::default(),
         }
     }

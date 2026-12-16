@@ -1197,8 +1197,8 @@ fn build_settings_window(app: &Application, config_path: &std::path::Path) {
                 Ok(()) => (
                     "object-select-symbolic",
                     "success",
-                    "Saved. Changes apply on the next check (restart the service to change \
-                     the interval)."
+                    "Saved. Changes apply on the next check, the tray icon setting when this \
+                     window closes (restart the service to change the interval)."
                         .to_string(),
                 ),
                 Err(e) => ("dialog-error-symbolic", "error", e.to_string()),
@@ -1246,6 +1246,7 @@ struct SettingsEntries {
     notify: gtk::Switch,
     nixpkgs_ref: gtk::Entry,
     check_releases: gtk::Switch,
+    pulse_tray_icon: gtk::Switch,
     // Fields the form doesn't expose but must not clobber on Save.
     preserved_icons: nun_core::config::Icons,
     preserved_release_inputs: Vec<String>,
@@ -1287,6 +1288,12 @@ impl SettingsEntries {
                 s.set_halign(Align::Start);
                 s
             },
+            pulse_tray_icon: {
+                let s = gtk::Switch::new();
+                s.set_active(cfg.map(|c| c.pulse_tray_icon).unwrap_or(true));
+                s.set_halign(Align::Start);
+                s
+            },
             preserved_icons: cfg.map(|c| c.icons.clone()).unwrap_or_default(),
             preserved_release_inputs: cfg
                 .map(|c| c.release_inputs.clone())
@@ -1308,6 +1315,10 @@ impl SettingsEntries {
             ),
             ("Interval (seconds)", self.interval_secs.clone().upcast()),
             ("Notifications", self.notify.clone().upcast()),
+            (
+                "Pulse tray icon when updates wait",
+                self.pulse_tray_icon.clone().upcast(),
+            ),
             (
                 "nixpkgs ref for changelogs",
                 self.nixpkgs_ref.clone().upcast(),
@@ -1347,6 +1358,7 @@ impl SettingsEntries {
             },
             check_releases: self.check_releases.is_active(),
             release_inputs: self.preserved_release_inputs.clone(),
+            pulse_tray_icon: self.pulse_tray_icon.is_active(),
             icons: self.preserved_icons.clone(),
         })
     }

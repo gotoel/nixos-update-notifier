@@ -16,6 +16,7 @@ let
       exclude_inputs = cfg.excludeInputs;
       interval = cfg.interval;
       notify = cfg.notify;
+      pulse_tray_icon = cfg.pulseTrayIcon;
       check_releases = cfg.checkReleases;
       release_inputs = cfg.releaseInputs;
     }
@@ -88,6 +89,15 @@ in
       type = lib.types.bool;
       default = true;
       description = "Fire desktop notifications when updates appear.";
+    };
+
+    pulseTrayIcon = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Make the tray icon pulse while package updates are waiting. Off, the icon still
+        changes to show updates but does not pulse.
+      '';
     };
 
     checkReleases = lib.mkOption {

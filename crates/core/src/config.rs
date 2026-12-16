@@ -65,6 +65,12 @@ pub struct Config {
     #[serde(default = "default_release_inputs")]
     pub release_inputs: Vec<String>,
 
+    /// Pulse the tray icon while package updates are waiting. This sets the tray item's
+    /// `NeedsAttention` status, which Plasma shows as a pulsing icon. Off, the icon still
+    /// changes to `icons.updates_available` but stays still.
+    #[serde(default = "default_true")]
+    pub pulse_tray_icon: bool,
+
     // NOTE: there is deliberately no `rebuild_extra_args` option. Arbitrary arguments
     // forwarded into root's `nixos-rebuild` (`--override-input`, `-I`, `--substituters`, …)
     // would let anything that can write this file change what root evaluates and builds —
@@ -204,6 +210,7 @@ mod tests {
             nixpkgs_ref_for_changelogs: None,
             check_releases: true,
             release_inputs: default_release_inputs(),
+            pulse_tray_icon: true,
             icons: Icons::default(),
         }
     }
@@ -258,5 +265,21 @@ mod tests {
         assert_eq!(c.exclude_inputs, vec!["nixpkgs-kernel"]);
         assert!(c.check_releases);
         assert_eq!(c.release_inputs, vec!["nixpkgs", "home-manager"]);
+        assert!(c.pulse_tray_icon, "an existing config keeps the pulsing tray icon");
+    }
+
+    #[test]
+    fn the_pulsing_tray_icon_can_be_turned_off() {
+        let toml = r#"
+            flake_path = "/home/u/cfg"
+            host_attr = "nixos-x1"
+            pulse_tray_icon = false
+        "#;
+        let c: Config = toml::from_str(toml).unwrap();
+        assert!(!c.pulse_tray_icon);
+        // And it survives the Settings window's save.
+        let saved = toml::to_string_pretty(&c).unwrap();
+        let back: Config = toml::from_str(&saved).unwrap();
+        assert!(!back.pulse_tray_icon);
     }
 }

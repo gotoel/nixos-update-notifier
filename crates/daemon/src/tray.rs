@@ -3,7 +3,9 @@
 //!
 //! Note on the "count badge": SNI has no standard numeric badge. When updates are pending
 //! we switch the item to the `NeedsAttention` status (which KDE highlights) and put the
-//! count in the tooltip/title. That is the idiomatic SNI way to signal a count.
+//! count in the tooltip/title. That is the idiomatic SNI way to signal a count. Plasma
+//! draws `NeedsAttention` as a pulsing icon; `pulse_tray_icon = false` in the config keeps
+//! the item `Active`, so the icon still changes but does not pulse.
 
 use crate::state::{Command, CommandTx, Status};
 use ksni::menu::{MenuItem, StandardItem};
@@ -16,15 +18,18 @@ pub struct NixTray {
     /// A switch activated but did not finish. Keeps the apply action reachable even with
     /// nothing pending, which is exactly the state that leaves it needing a re-run.
     pub apply_incomplete: bool,
+    /// Whether pending updates make the icon pulse (`pulse_tray_icon` in the config).
+    pub pulse: bool,
 }
 
 impl NixTray {
-    pub fn new(icons: Icons, tx: CommandTx) -> Self {
+    pub fn new(icons: Icons, pulse: bool, tx: CommandTx) -> Self {
         Self {
             status: Status::Idle,
             icons,
             tx,
             apply_incomplete: false,
+            pulse,
         }
     }
 
@@ -76,8 +81,9 @@ impl ksni::Tray for NixTray {
 
     fn status(&self) -> ksni::Status {
         // Only real package updates get the attention highlight. A config-only change is
-        // applicable but not worth nagging about, so it stays Active.
-        if self.status.needs_attention() {
+        // applicable but not worth nagging about, so it stays Active. The user can turn
+        // the highlight off altogether; the icon still shows the updates state.
+        if self.pulse && self.status.needs_attention() {
             ksni::Status::NeedsAttention
         } else {
             ksni::Status::Active
@@ -181,7 +187,19 @@ mod tests {
             icons: Icons::default(),
             tx,
             apply_incomplete,
+            pulse: true,
         }
+    }
+
+    #[test]
+    fn pending_updates_pulse_only_when_the_option_is_on() {
+        use ksni::Tray;
+        let mut t = tray(Status::UpdatesAvailable(3), false);
+        assert!(matches!(t.status(), ksni::Status::NeedsAttention));
+        t.pulse = false;
+        assert!(matches!(t.status(), ksni::Status::Active));
+        // The icon itself still says updates are waiting.
+        assert_eq!(t.icon_name(), Status::UpdatesAvailable(3).icon_name(&t.icons));
     }
 
     #[test]

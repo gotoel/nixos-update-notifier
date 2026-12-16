@@ -122,6 +122,9 @@ pub enum Command {
     DismissRelease,
     /// Open the settings window (tray only — spawns the GTK client).
     Settings,
+    /// The settings window closed: show its tray settings at once rather than at the next
+    /// check.
+    SettingsClosed,
     Quit,
 }
 
