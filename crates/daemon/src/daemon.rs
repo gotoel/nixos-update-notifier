@@ -886,6 +886,28 @@ fn spawn_gtk(args: &[&str]) -> Result<()> {
     spawn_gtk_then(args, || {})
 }
 
+/// Wait (at most about 5 s) until the GTK client with this application id is on the session
+/// bus, then a moment more for its window to be shown.
+async fn wait_for_window(app_id: &str) {
+    use std::time::Duration;
+    let Ok(conn) = zbus::Connection::session().await else {
+        return;
+    };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else {
+        return;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(app_id) else {
+        return;
+    };
+    for _ in 0..50 {
+        if dbus.name_has_owner(name.clone()).await.unwrap_or(false) {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Like `spawn_gtk`, then run `after` once the GTK client has exited.
 fn spawn_gtk_then(args: &[&str], after: impl FnOnce() + Send + 'static) -> Result<()> {
     let mut child = tokio::process::Command::new(gtk_client_exe())
@@ -1131,6 +1153,10 @@ async fn apply_rebuild(
     // see the operation and reach Cancel.
     if let Err(e) = spawn_gtk(&["progress"]) {
         tracing::warn!("could not open the progress window: {e:#}");
+    } else {
+        // Started together, the window lands on top of the polkit prompt and hides it,
+        // because the window takes longer to appear. So the prompt waits for the window.
+        wait_for_window("org.nixos.UpdateNotifier.Progress").await;
     }
 
     // pkexec <self> apply-privileged --repo <path> --host <host> --cancel-flag <path>

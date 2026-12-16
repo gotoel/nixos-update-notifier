@@ -49,9 +49,10 @@ rustPlatform.buildRustPackage rec {
 
   # Install the desktop/autostart entry.
   postInstall = ''
-    install -Dm644 $src/share/applications/nixos-update-notifier.desktop \
-      $out/share/applications/nixos-update-notifier.desktop
-    # The tray's own icons (an orange dot for updates, a red one for errors).
+    # The menu entry, plus one hidden entry per window app id so the taskbar shows the
+    # app icon instead of a placeholder.
+    install -Dm644 -t $out/share/applications $src/share/applications/*.desktop
+    # The app icon, and the tray's own icons (an orange dot for updates, a red one for errors).
     mkdir -p $out/share/icons
     cp -r $src/share/icons/hicolor $out/share/icons/
   '';

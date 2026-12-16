@@ -23,6 +23,8 @@ pub fn install() {
     if INSTALLED.with(|i| i.replace(true)) {
         return;
     }
+    // Every window's icon (taskbar, Alt+Tab), from share/icons/hicolor/scalable/apps.
+    gtk::Window::set_default_icon_name("nixos-update-notifier");
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_theme_name(Some("Adwaita"));
         settings.set_gtk_application_prefer_dark_theme(true);

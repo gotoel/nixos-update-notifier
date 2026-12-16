@@ -1,0 +1,7 @@
+[Desktop Entry]
+# Names this window's app id for the taskbar, so it shows the app icon. Not in the menu.
+Type=Application
+Name=NixOS update settings
+Icon=nixos-update-notifier
+Exec=nixos-update-notifier-gtk
+NoDisplay=true
