@@ -120,6 +120,9 @@
       # Import as inputs.nixos-update-notifier.nixosModules.default
       nixosModules.default = import ./nix/nixos-module.nix;
 
+      # Fork: one-line install without editing a flake (nix/quick-install.nix).
+      apps = forAllSystems (pkgs: (import ./nix/quick-install.nix { inherit pkgs; }).apps);
+
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
 }
